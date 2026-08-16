@@ -5,69 +5,61 @@
   let floatingButton = null;
   let currentFormula = null;
 
+  // 存放原始 TeX 源码的属性，按可信度排序
+  const SOURCE_ATTRS = ['data-math-source', 'data-latex', 'data-tex'];
+
+  function readSourceAttr(el) {
+    if (!el || !el.getAttribute) return null;
+    for (const attr of SOURCE_ATTRS) {
+      const value = el.getAttribute(attr);
+      if (value && value.trim()) return value.trim();
+    }
+    // aria-label 也可能是无障碍描述而非公式，要求含反斜杠才采信
+    const ariaLabel = el.getAttribute('aria-label');
+    if (ariaLabel && ariaLabel.includes('\\')) return ariaLabel.trim();
+    return null;
+  }
+
+  // 源码属性未必挂在渲染节点上，需在自身、后代、有限层祖先中查找
+  function findSourceAttr(element) {
+    const own = readSourceAttr(element);
+    if (own) return own;
+
+    const descendant = element.querySelector &&
+      element.querySelector('[data-math-source], [data-latex], [data-tex], [aria-label]');
+    if (descendant) {
+      const value = readSourceAttr(descendant);
+      if (value) return value;
+    }
+
+    // 祖先只向上找 5 层，再往上就可能抓到整段消息而非单个公式
+    let current = element.parentElement;
+    let depth = 0;
+    while (current && depth < 5) {
+      const value = readSourceAttr(current);
+      if (value) return value;
+      current = current.parentElement;
+      depth++;
+    }
+    return null;
+  }
+
+  // 取不到真实源码时返回 null，不再由渲染结果反猜（那会静默产生错误公式）
   function extractLatex(element) {
-    console.log('提取LaTeX，元素:', element);
+    const attrSource = findSourceAttr(element);
+    if (attrSource) return attrSource;
+
     const mathJaxScript = element.querySelector('script[type*="math/tex"]');
     if (mathJaxScript) return mathJaxScript.textContent.trim();
 
     const katexAnnotation = element.querySelector('annotation[encoding="application/x-tex"]');
     if (katexAnnotation) return katexAnnotation.textContent.trim();
 
-    const latexAttrs = ['data-latex', 'data-tex', 'title'];
-    for (const attr of latexAttrs) {
-      if (element.hasAttribute && element.hasAttribute(attr)) {
-        const value = element.getAttribute(attr);
-        if (value && value.includes('\\')) return value.trim();
-      }
-    }
-
-    if (element.hasAttribute && element.hasAttribute('aria-label')) {
-      const ariaLabel = element.getAttribute('aria-label');
-      if (ariaLabel && ariaLabel.includes('\\')) return ariaLabel.trim();
-    }
-
-    const allScripts = element.querySelectorAll('script');
-    for (const script of allScripts) {
-      if (script.type && script.type.includes('math')) {
-        return script.textContent.trim();
-      }
-    }
-
     const text = element.textContent.trim();
     if (text.startsWith('$$') && text.endsWith('$$')) return text.slice(2, -2).trim();
     if (text.startsWith('$') && text.endsWith('$') && text.length > 2) return text.slice(1, -1).trim();
 
-    const convertedLatex = convertTextToLatex(text);
-    if (convertedLatex !== text) return convertedLatex;
-
-    return text;
-  }
-
-  function convertTextToLatex(text) {
-    let latex = text;
-    const conversions = [
-      [/θ/g, '\\theta'], [/π/g, '\\pi'], [/α/g, '\\alpha'], [/β/g, '\\beta'], [/γ/g, '\\gamma'],
-      [/δ/g, '\\delta'], [/ε/g, '\\varepsilon'], [/λ/g, '\\lambda'], [/μ/g, '\\mu'], [/σ/g, '\\sigma'],
-      [/φ/g, '\\varphi'], [/ω/g, '\\omega'],
-      [/∞/g, '\\infty'], [/∑/g, '\\sum'], [/∫/g, '\\int'], [/√/g, '\\sqrt'], [/±/g, '\\pm'],
-      [/×/g, '\\times'], [/÷/g, '\\div'], [/≤/g, '\\leq'], [/≥/g, '\\geq'], [/≠/g, '\\neq'], [/≈/g, '\\approx'],
-      [/(\w+)²/g, '$1^2'], [/(\w+)³/g, '$1^3'], [/e\^(\w+)/g, 'e^{$1}'], [/(\w+)\^(\w+)/g, '$1^{$2}'],
-      [/ei\\pi/g, 'e^{i\\pi}'], [/ei\\theta/g, 'e^{i\\theta}'],
-      [/e\s*i\s*\\pi/g, 'e^{i\\pi}'], [/e\s*i\s*\\theta/g, 'e^{i\\theta}'],
-    ];
-    for (const [pattern, replacement] of conversions) {
-      latex = latex.replace(pattern, replacement);
-    }
-    return fixExponentNotation(latex);
-  }
-
-  function fixExponentNotation(latex) {
-    latex = latex.replace(/\bei([a-zA-Z\\]+)/g, 'e^{i$1}');
-    latex = latex.replace(/\be([a-zA-Z\\]+)(?![a-zA-Z])/g, (match, exp) => {
-      if (exp.length > 1 || exp.includes('\\')) return `e^{${exp}}`;
-      return match;
-    });
-    return latex;
+    return null;
   }
 
   function createFloatingButton() {
@@ -97,23 +89,27 @@
     button.addEventListener('click', async (e) => {
       e.stopPropagation();
       if (!currentFormula) return;
+
+      const showState = (text, background) => {
+        button.innerHTML = text;
+        button.style.background = background;
+        setTimeout(() => {
+          button.innerHTML = '复制';
+          button.style.background = 'rgba(0, 0, 0, 0.75)';
+        }, 1500);
+      };
+
       const latex = extractLatex(currentFormula);
+      if (!latex) {
+        showState('无源码', 'rgba(244, 67, 54, 0.8)');
+        return;
+      }
       try {
         await navigator.clipboard.writeText(latex);
-        button.innerHTML = '已复制';
-        button.style.background = 'rgba(76, 175, 80, 0.8)';
-        setTimeout(() => {
-          button.innerHTML = '复制';
-          button.style.background = 'rgba(0, 0, 0, 0.75)';
-        }, 1500);
+        showState('已复制', 'rgba(76, 175, 80, 0.8)');
       } catch (err) {
         console.error('复制失败:', err);
-        button.innerHTML = '失败';
-        button.style.background = 'rgba(244, 67, 54, 0.8)';
-        setTimeout(() => {
-          button.innerHTML = '复制';
-          button.style.background = 'rgba(0, 0, 0, 0.75)';
-        }, 1500);
+        showState('失败', 'rgba(244, 67, 54, 0.8)');
       }
     });
     document.body.appendChild(button);
@@ -124,17 +120,16 @@
   function showFloatingButton(formula) {
     const button = createFloatingButton();
     currentFormula = formula;
+    // position: fixed 以视口为基准，getBoundingClientRect 已是视口坐标，不能再叠加滚动量
     const rect = formula.getBoundingClientRect();
-    const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
-    const scrollLeft = window.pageXOffset || document.documentElement.scrollLeft;
-    let left = rect.right + scrollLeft + 5;
-    let top = rect.top + scrollTop - 2;
     const buttonWidth = 50;
-    if (left + buttonWidth > window.innerWidth + scrollLeft) {
-      left = rect.left + scrollLeft - buttonWidth - 5;
+    let left = rect.right + 5;
+    let top = rect.top - 2;
+    if (left + buttonWidth > window.innerWidth) {
+      left = rect.left - buttonWidth - 5;
     }
-    if (top < scrollTop) {
-      top = rect.bottom + scrollTop + 2;
+    if (top < 0) {
+      top = rect.bottom + 2;
     }
     button.style.left = left + 'px';
     button.style.top = top + 'px';
