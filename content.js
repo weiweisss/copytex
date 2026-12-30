@@ -56,10 +56,17 @@
     if (katexAnnotation) return katexAnnotation.textContent.trim();
 
     const text = element.textContent.trim();
-    if (text.startsWith('$$') && text.endsWith('$$')) return text.slice(2, -2).trim();
-    if (text.startsWith('$') && text.endsWith('$') && text.length > 2) return text.slice(1, -1).trim();
+    if (text.startsWith('$') && text.endsWith('$') && text.length > 2) return text;
 
     return null;
+  }
+
+  function formatLatex(latex) {
+    const inline = latex.match(/^\\{1,2}\(([\s\S]*?)\\{1,2}\)$/);
+    if (inline) return '$' + inline[1].trim() + '$';
+    if ((latex.startsWith('$') && latex.endsWith('$')) ||
+        (latex.startsWith('\\[') && latex.endsWith('\\]'))) return latex;
+    return '$' + latex + '$';
   }
 
   function createFloatingButton() {
@@ -105,7 +112,7 @@
         return;
       }
       try {
-        await navigator.clipboard.writeText(latex);
+        await navigator.clipboard.writeText(formatLatex(latex));
         showState('已复制', 'rgba(76, 175, 80, 0.8)');
       } catch (err) {
         console.error('复制失败:', err);
